@@ -32,7 +32,7 @@ La interfaz web (vite) necesita ~5 GB de RAM para compilar, así que se compila 
 1. Rama `stardrew` al día con la versión de upstream elegida (ver «Sincronizar»).
 2. `git tag v4.20.3-stardrew.1 && git push origin v4.20.3-stardrew.1` (`N` sube con cada cambio nuestro sobre la misma versión).
 3. `.github/workflows/stardrew-release.yml` compila con el mismo `deploy/bin/chatwoot-release` que usa el servidor,
-   firma (entorno `production`, secreto de organización `STARDREW_SIGNING_KEY`) y publica
+   firma tras tu aprobación (entorno `production`: secreto `STARDREW_SIGNING_KEY`, solo etiquetas `v*-stardrew.*`) y publica
    `chatwoot-assets-<tag>.tar.gz` + `.sig` + `.sha256` en la release.
 4. En vps-inventory: `chatwoot_version: v4.20.3-stardrew.1` y `make apply`. El servidor instala solo las gems,
    verifica la firma y usa la interfaz descargada. Sin release publicada compila todo allí (como antes).
