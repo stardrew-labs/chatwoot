@@ -61,7 +61,7 @@ jobs:
         with: { python-version: "3.15" }
       - name: Sign
         env:
-          STARDREW_SIGNING_KEY: ${{ secrets.STARDREW_SIGNING_KEY }}
+          STARDREW_SIGNING_KEY: ${{ secrets.STARDREW_PUBLIC_SIGNING_KEY }}
         run: |
           python3 -m venv /tmp/sign && /tmp/sign/bin/pip install --no-deps --require-hashes -r deploy/sign-requirements.lock
           /tmp/sign/bin/python deploy/bin/stardrew-sign sign - "dist/chatwoot-assets-$GITHUB_REF_NAME.tar.gz"
