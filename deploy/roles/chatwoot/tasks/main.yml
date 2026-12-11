@@ -71,6 +71,7 @@
       VIPS_BLOCK_UNTRUSTED=1
       # no usage metrics to the Chatwoot hub, no mobile push relayed through it
       DISABLE_TELEMETRY=true
+      SIDEKIQ_ALIVE_HOST=127.0.0.1
       ENABLE_PUSH_RELAY_SERVER=false
       SAFE_FETCH_ALLOW_PRIVATE_NETWORK={{ chatwoot_allow_private_network | bool | lower }}
       MAILER_SENDER_EMAIL='{{ chatwoot_mailer_sender_email }}'
