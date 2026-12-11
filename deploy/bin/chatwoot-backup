@@ -1,0 +1,40 @@
+#!/bin/bash
+# Daily Chatwoot backup on the server: database (pg_dump, custom format) and Active Storage files.
+# Keeps the newest CHATWOOT_BACKUP_KEEP (7) of each in /var/lib/chatwoot/backups. Copy them off the
+# VPS yourself (see deploy/README.md, «Copias»): a backup on the same disk does not survive the disk.
+set -euo pipefail      # pipefail: a failed pg_dump must fail the backup, not store an empty file
+umask 077
+DIR="${CHATWOOT_BACKUP_DIR:-/var/lib/chatwoot/backups}"
+STORAGE="${CHATWOOT_STORAGE_DIR:-/var/lib/chatwoot/storage}"
+KEEP="${CHATWOOT_BACKUP_KEEP:-7}"
+DB="${CHATWOOT_DB_NAME:-chatwoot}"
+# runtime.env (written by vps-setup): PGHOST/PGPORT of the PostgreSQL server Chatwoot uses on this machine
+if [ -r /etc/chatwoot/runtime.env ]; then
+  set -a
+  # shellcheck source=/dev/null
+  . /etc/chatwoot/runtime.env
+  set +a
+fi
+
+mkdir -p "$DIR"
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+
+DUMP="$DIR/chatwoot-db-$STAMP.dump"
+pg_dump --format=custom --no-owner "$DB" > "$DUMP.partial"
+# a real dump is never this small: refuse to keep it as a valid backup
+if [ "$(stat -c %s "$DUMP.partial")" -lt 2048 ]; then
+  rm -f "$DUMP.partial"; echo "backup: dump too small, aborted" >&2; exit 1
+fi
+mv "$DUMP.partial" "$DUMP"
+echo "backup: $DUMP ($(du -h "$DUMP" | cut -f1))"
+
+FILES="$DIR/chatwoot-storage-$STAMP.tar.gz"
+tar -C "$(dirname "$STORAGE")" -czf "$FILES.partial" "$(basename "$STORAGE")"
+mv "$FILES.partial" "$FILES"
+echo "backup: $FILES ($(du -h "$FILES" | cut -f1))"
+
+# rotation: the newest $KEEP of each kind (names sort by date)
+for kind in db storage; do
+  find "$DIR" -maxdepth 1 -name "chatwoot-$kind-*" ! -name '*.partial' -printf '%f\n' \
+    | sort -r | tail -n +"$((KEEP + 1))" | while read -r old; do rm -f -- "$DIR/$old"; done
+done

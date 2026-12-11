@@ -1,0 +1,77 @@
+# Creates the first Chatwoot account and its super administrator, and prints a random password once.
+#   make play P=stardrew.chatwoot.admin HOST=st1      (from vps-setup)
+# Needs the release installed (make apply with chatwoot in the host's apps). Also closes the first-run
+# onboarding page (nginx already blocks /installation/ from outside).
+- name: Chatwoot administrator
+  hosts: all
+  become: true
+  vars_prompt:
+    - name: email
+      prompt: Email
+      private: false
+    - name: full_name
+      prompt: Full name
+      private: false
+    - name: account_name
+      prompt: Account (company) name
+      default: STARDREW
+      private: false
+  vars:
+    chatwoot_admin_ruby: |
+      email = ENV.fetch('CW_ADMIN_EMAIL').strip.downcase
+      abort("chatwoot: a user with #{email} already exists") if User.exists?(email: email)
+      password = (SecureRandom.alphanumeric(24) + 'aZ7!').chars.shuffle(random: SecureRandom).join
+      user, account = AccountBuilder.new(
+        account_name: ENV.fetch('CW_ACCOUNT_NAME'), user_full_name: ENV.fetch('CW_ADMIN_NAME'),
+        email: email, user_password: password, super_admin: true, confirmed: true
+      ).perform
+      Redis::Alfred.delete(Redis::Alfred::CHATWOOT_INSTALLATION_ONBOARDING)
+      puts "Account: #{account.name} (id #{account.id})"
+      puts "Super admin: #{user.email}"
+      puts "Password (shown only now, change it after signing in): #{password}"
+  tasks:
+    - name: Chatwoot runs on this host
+      ansible.builtin.assert:
+        that: "'chatwoot' in apps"
+        fail_msg: "{{ inventory_hostname }} does not list chatwoot in its apps; use HOST=<the host that runs it>."
+        quiet: true
+
+    - name: A release is installed
+      ansible.builtin.stat:
+        path: /opt/chatwoot/current/.stardrew-migrated
+      register: chatwoot_admin_release
+
+    - name: Wait for the first release
+      ansible.builtin.assert:
+        that: chatwoot_admin_release.stat.exists
+        fail_msg: "No Chatwoot release yet: run make apply HOST={{ inventory_hostname }} first."
+        quiet: true
+
+    - name: Create the account and its super administrator
+      ansible.builtin.shell: >-
+        set -a && . /etc/chatwoot/runtime.env && . /etc/chatwoot/chatwoot.env && set +a &&
+        exec /opt/chatwoot/ruby/current/bin/bundle exec rails runner {{ chatwoot_admin_ruby | quote }}
+      args:
+        chdir: /opt/chatwoot/current
+      environment:
+        HOME: /var/lib/chatwoot/home
+        PATH: /opt/chatwoot/ruby/current/bin:/usr/local/bin:/usr/bin:/bin
+        CW_ADMIN_EMAIL: "{{ email }}"
+        CW_ADMIN_NAME: "{{ full_name }}"
+        CW_ACCOUNT_NAME: "{{ account_name }}"
+      become: true
+      become_user: chatwoot
+      register: chatwoot_admin_created
+      changed_when: chatwoot_admin_created.rc == 0
+      failed_when: false
+      no_log: true             # stdout carries the password
+
+    - name: Created (errors never contain the password)
+      ansible.builtin.assert:
+        that: chatwoot_admin_created.rc == 0
+        fail_msg: "{{ chatwoot_admin_created.stderr_lines[-8:] }}"
+        quiet: true
+
+    - name: Credentials (give them through a private channel)
+      ansible.builtin.debug:
+        msg: "{{ chatwoot_admin_created.stdout_lines }}"

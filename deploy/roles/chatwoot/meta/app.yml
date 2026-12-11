@@ -1,0 +1,5 @@
+# vps-setup app contract (docs/APPS.md in vps-setup): read before anything is installed.
+# ports: what the app listens on, on 127.0.0.1 only; apps on one server may not share a port.
+# web:   served through nginx on 80/443.
+ports: [3100]                # Puma (web + /cable); Sidekiq and Redis listen on nothing (Redis: unix socket)
+web: true

@@ -1,0 +1,48 @@
+[Unit]
+Description=Chatwoot worker (Sidekiq: messages, webhooks, mail, scheduled jobs)
+After=network.target postgresql.service chatwoot-redis.service
+Requires=postgresql.service
+Wants=chatwoot-redis.service
+
+[Service]
+User=chatwoot
+Group=chatwoot
+EnvironmentFile=/etc/chatwoot/runtime.env
+EnvironmentFile=/etc/chatwoot/chatwoot.env
+Environment=HOME=/var/lib/chatwoot/home
+Environment=PATH=/opt/chatwoot/ruby/current/bin:/usr/local/bin:/usr/bin:/bin
+WorkingDirectory=/opt/chatwoot/current
+ExecStart=/opt/chatwoot/ruby/current/bin/bundle exec sidekiq -C config/sidekiq.yml
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+KillMode=mixed
+LimitNOFILE=65536
+MemoryHigh=900M
+MemoryMax=1G
+
+# hardening (no MemoryDenyWriteExecute: Ruby's YJIT and ffi callbacks need executable memory)
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/chatwoot/storage /var/lib/chatwoot/tmp /var/lib/chatwoot/home
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,41 @@
+# Chatwoot on a STARDREW VPS. Runs from vps-setup (platform roles app_base, tls, nginx) as
+# stardrew.chatwoot.chatwoot when a host lists chatwoot in `apps`. See deploy/README.md.
+chatwoot_domain: chat.stardrew.com
+
+# Code: this repo (upstream Chatwoot + our deploy/), checked out at a pinned ref and built on the server.
+# Changing chatwoot_version builds a new release in /opt/chatwoot/releases/<ref>, migrates and switches
+# /opt/chatwoot/current; the same version is never rebuilt. Upstream also works without a deploy key:
+#   chatwoot_repo: https://github.com/chatwoot/chatwoot.git
+chatwoot_repo: https://github.com/stardrew-labs/chatwoot.git
+chatwoot_version: v4.20.3
+# Scripts, systemd units and nginx config ship inside this collection (its root is deploy/)
+chatwoot_deploy_dir: "{{ role_path }}/../.."
+
+# Chatwoot's own runtime versions (.ruby-version and package.json "engines" of the pinned ref).
+# Bump them together with chatwoot_version when upstream does. Per server, in host_vars:
+#   chatwoot_runtimes: {node: "24.22.1"}
+chatwoot_runtime_defaults: {ruby: "3.4.13", node: "24", postgresql: 19}
+chatwoot_runtimes: {}
+chatwoot_redis_maxmemory: 256mb
+
+# Application settings (/etc/chatwoot/chatwoot.env)
+chatwoot_enable_account_signup: false        # nobody creates accounts from the login page
+chatwoot_rails_max_threads: 5                # Puma threads (and the web's DB pool)
+chatwoot_sidekiq_concurrency: 5              # Sidekiq threads (upstream default 10; 5 fits in MemoryMax=1G)
+# Chatwoot refuses webhooks and fetches to private addresses (SSRF filter). Evolution API runs on
+# 127.0.0.1:8085, so its inbox webhook needs this; set false if no local service receives webhooks.
+chatwoot_allow_private_network: true
+chatwoot_mailer_sender_email: "Chatwoot <noreply@{{ chatwoot_domain }}>"
+# Outgoing mail (invitations, password resets, notifications). Empty address: mail is not sent.
+chatwoot_smtp_address: ""
+chatwoot_smtp_port: 587
+chatwoot_smtp_domain: "{{ chatwoot_domain }}"
+chatwoot_smtp_username: ""
+chatwoot_smtp_authentication: login          # plain | login | cram_md5
+chatwoot_smtp_enable_starttls_auto: true
+# More variables from upstream .env.example (e.g. {LOG_LEVEL: warn}); secrets among them belong in vault.yml.
+chatwoot_extra_env: {}
+
+# Secrets: define them in vps-inventory/host_vars/<host>/vault.yml (encrypted with ansible-vault)
+# chatwoot_secret_key_base: hexadecimal, at least 64 characters (openssl rand -hex 64)
+# chatwoot_smtp_password:   only when chatwoot_smtp_address is set

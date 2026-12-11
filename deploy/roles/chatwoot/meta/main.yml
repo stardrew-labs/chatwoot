@@ -1,0 +1,11 @@
+# Platform roles come from vps-setup (roles_path): nginx here, app_base and tls in tasks.
+galaxy_info:
+  author: Stardrew Labs
+  description: Chatwoot on a STARDREW VPS
+  license: MIT
+  min_ansible_version: "2.18"
+  platforms:
+    - name: Debian
+      versions: [trixie]
+dependencies:
+  - role: nginx

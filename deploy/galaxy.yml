@@ -1,0 +1,14 @@
+# Chatwoot's server recipe as an Ansible collection (stardrew.chatwoot), consumed by vps-setup.
+# The collection root is deploy/, so the role ships the scripts, systemd units and nginx config
+# it installs (bin/, systemd/, nginx/). See deploy/README.md and ../STARDREW.md.
+namespace: stardrew
+name: chatwoot
+version: 1.0.0
+readme: README.md
+authors: [Stardrew Labs]
+description: Chatwoot on a STARDREW VPS (role stardrew.chatwoot.chatwoot, playbook stardrew.chatwoot.admin)
+license_file: ../LICENSE
+repository: https://github.com/stardrew-labs/chatwoot
+tags: [application]
+build_ignore:
+  - "**/__pycache__"

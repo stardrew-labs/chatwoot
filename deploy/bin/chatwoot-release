@@ -1,0 +1,49 @@
+#!/bin/bash
+# Builds or migrates one Chatwoot release, as the chatwoot user (vps-setup runs it once per version):
+#   chatwoot-release build   /opt/chatwoot/releases/<ref>   gems, JS packages, assets   → .stardrew-built
+#   chatwoot-release migrate /opt/chatwoot/releases/<ref>   db:chatwoot_prepare         → .stardrew-migrated
+# Ruby, Node.js, PostgreSQL and Redis come from /etc/chatwoot/runtime.env (vps-setup app_base).
+set -euo pipefail
+umask 022              # nginx (www-data) serves public/ of the release
+
+MODE="${1:?usage: chatwoot-release build|migrate <release folder>}"
+DIR="${2:?usage: chatwoot-release build|migrate <release folder>}"
+
+set -a
+# shellcheck source=/dev/null
+. /etc/chatwoot/runtime.env
+# shellcheck source=/dev/null
+. /etc/chatwoot/chatwoot.env
+set +a
+: "${APP_RUBY:?APP_RUBY missing from runtime.env}" "${APP_NODE:?APP_NODE missing from runtime.env}"
+
+export HOME=/var/lib/chatwoot/home
+export COREPACK_HOME="$HOME/corepack" COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+PATH="$HOME/bin:${APP_RUBY%/*}:${APP_NODE%/*}:/usr/local/bin:/usr/bin:/bin"
+export PATH
+cd "$DIR"
+
+case "$MODE" in
+  build)
+    # gems into vendor/bundle of this release; the Ruby's own Bundler, not the lockfile's
+    bundle config set --local deployment true
+    bundle config set --local without 'development test'
+    bundle config set --local version system
+    bundle install --jobs 2
+    # pnpm as pinned in package.json "packageManager", through the corepack of this Node
+    mkdir -p "$HOME/bin"
+    corepack enable --install-directory "$HOME/bin" pnpm
+    NODE_ENV=development pnpm install --frozen-lockfile     # vite and the build tools are devDependencies
+    NODE_OPTIONS=--max-old-space-size=3072 bundle exec rails assets:precompile
+    rm -rf node_modules/.cache
+    touch .stardrew-built
+    ;;
+  migrate)
+    test -e .stardrew-built || { echo "chatwoot-release: $DIR is not built" >&2; exit 1; }
+    POSTGRES_STATEMENT_TIMEOUT=600s bundle exec rails db:chatwoot_prepare
+    touch .stardrew-migrated
+    ;;
+  *)
+    echo "chatwoot-release: unknown mode $MODE (build|migrate)" >&2; exit 2
+    ;;
+esac

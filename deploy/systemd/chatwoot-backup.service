@@ -1,0 +1,15 @@
+[Unit]
+Description=Chatwoot: database and files backup
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=chatwoot
+Group=chatwoot
+ExecStart=/usr/local/bin/chatwoot-backup
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/chatwoot/backups
+UMask=0077

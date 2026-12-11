@@ -1,0 +1,199 @@
+- name: Required Chatwoot settings
+  ansible.builtin.assert:
+    that:
+      - chatwoot_secret_key_base is defined and chatwoot_secret_key_base is match('^[0-9a-fA-F]{64,}$')
+      - not chatwoot_smtp_address or (chatwoot_smtp_password is defined and chatwoot_smtp_password | length > 0)
+      - chatwoot_version | length > 0
+      # single-quoted in chatwoot.env (read by systemd and bash): no single quote inside
+      - ([chatwoot_mailer_sender_email, chatwoot_smtp_username, chatwoot_smtp_password | default('')]
+         + (chatwoot_extra_env | dict2items | map(attribute='value') | map('string') | list))
+        | select('search', "'") | list | length == 0
+    fail_msg: >-
+      Missing Chatwoot settings for {{ inventory_hostname }}: chatwoot_secret_key_base (openssl rand -hex 64)
+      in vault.yml, and chatwoot_smtp_password there too when chatwoot_smtp_address is set;
+      no single quote (') in the sender, SMTP user/password or chatwoot_extra_env values.
+    quiet: true
+
+- name: Release folder of the pinned version
+  ansible.builtin.set_fact:
+    chatwoot_release_dir: "/opt/chatwoot/releases/{{ chatwoot_version | regex_replace('[^A-Za-z0-9._-]', '_') }}"
+    chatwoot_release_tmp: "/var/lib/chatwoot/tmp/{{ chatwoot_version | regex_replace('[^A-Za-z0-9._-]', '_') }}"
+
+# ── user, folders, database (with extensions), Ruby, Node.js and Redis (shared per-app isolation, see docs/APPS.md)
+- name: Chatwoot user, folders, database, Ruby, Node.js and Redis
+  ansible.builtin.include_role:
+    name: app_base
+  vars:
+    app_base_name: chatwoot
+    app_base_database: true
+    app_base_database_extensions: [vector, pg_trgm, pgcrypto, pg_stat_statements]
+    app_base_redis: true
+    app_base_redis_maxmemory: "{{ chatwoot_redis_maxmemory }}"
+    app_base_runtimes: "{{ chatwoot_runtime_defaults | combine(chatwoot_runtimes) }}"
+    app_base_dirs_extra:
+      - {path: /opt/chatwoot/releases, mode: "0755"}
+      - {path: /var/lib/chatwoot/home, mode: "0700"}       # HOME of builds and services (bundler, corepack caches)
+      - {path: /var/lib/chatwoot/storage, mode: "0750"}    # Active Storage (attachments, avatars): release/storage
+      - {path: /var/lib/chatwoot/tmp, mode: "0750"}        # Rails tmp/ of each release: release/tmp
+
+- name: Libraries Chatwoot builds against and loads (pg, ruby-vips)
+  ansible.builtin.apt:
+    name: [git, build-essential, pkg-config, libpq-dev, libvips42t64]
+    state: present
+
+# ── configuration (secrets come from the vault; REDIS_URL, PGHOST/PGPORT, APP_RUBY, APP_NODE from runtime.env)
+- name: Application settings (/etc/chatwoot/chatwoot.env)
+  ansible.builtin.copy:
+    dest: /etc/chatwoot/chatwoot.env
+    owner: chatwoot
+    group: chatwoot
+    mode: "0600"
+    content: |
+      # Managed by vps-setup (stardrew.chatwoot.chatwoot). Secrets come from the encrypted vault.
+      # Read by systemd (EnvironmentFile) and by bash (chatwoot-release): values with spaces in single quotes.
+      RAILS_ENV=production
+      NODE_ENV=production
+      RAILS_LOG_TO_STDOUT=true
+      SECRET_KEY_BASE={{ chatwoot_secret_key_base }}
+      FRONTEND_URL=https://{{ chatwoot_domain }}
+      # nginx terminates TLS; FORCE_SSL would also redirect local API calls (Evolution on 127.0.0.1)
+      FORCE_SSL=false
+      # PostgreSQL by unix socket, peer authentication (no password)
+      POSTGRES_HOST=/var/run/postgresql
+      POSTGRES_PORT={{ app_base_postgresql_port }}
+      POSTGRES_DATABASE=chatwoot
+      POSTGRES_USERNAME=chatwoot
+      POSTGRES_PASSWORD=
+      RAILS_MAX_THREADS={{ chatwoot_rails_max_threads }}
+      SIDEKIQ_CONCURRENCY={{ chatwoot_sidekiq_concurrency }}
+      ENABLE_ACCOUNT_SIGNUP={{ chatwoot_enable_account_signup | bool | lower }}
+      ACTIVE_STORAGE_SERVICE=local
+      VIPS_BLOCK_UNTRUSTED=1
+      # no usage metrics to the Chatwoot hub, no mobile push relayed through it
+      DISABLE_TELEMETRY=true
+      ENABLE_PUSH_RELAY_SERVER=false
+      SAFE_FETCH_ALLOW_PRIVATE_NETWORK={{ chatwoot_allow_private_network | bool | lower }}
+      MAILER_SENDER_EMAIL='{{ chatwoot_mailer_sender_email }}'
+      {% if chatwoot_smtp_address %}
+      SMTP_ADDRESS={{ chatwoot_smtp_address }}
+      SMTP_PORT={{ chatwoot_smtp_port }}
+      SMTP_DOMAIN={{ chatwoot_smtp_domain }}
+      SMTP_USERNAME='{{ chatwoot_smtp_username }}'
+      SMTP_PASSWORD='{{ chatwoot_smtp_password }}'
+      SMTP_AUTHENTICATION={{ chatwoot_smtp_authentication }}
+      SMTP_ENABLE_STARTTLS_AUTO={{ chatwoot_smtp_enable_starttls_auto | bool | lower }}
+      {% endif %}
+      {% for key, value in chatwoot_extra_env | dictsort %}
+      {{ key }}='{{ value }}'
+      {% endfor %}
+  no_log: true
+  notify: Restart Chatwoot
+
+- name: Build, backup scripts
+  ansible.builtin.copy:
+    src: "{{ chatwoot_deploy_dir }}/bin/{{ item }}"
+    dest: "/usr/local/bin/{{ item }}"
+    mode: "0755"
+  loop: [chatwoot-release, chatwoot-backup]
+
+# ── code: checkout of the pinned ref, built once (markers), migrated, then /opt/chatwoot/current
+- name: "Chatwoot source at {{ chatwoot_version }}"
+  ansible.builtin.git:
+    repo: "{{ chatwoot_repo }}"
+    version: "{{ chatwoot_version }}"
+    dest: "{{ chatwoot_release_dir }}"
+    depth: 1
+    update: false            # a release folder never changes; a new version gets a new folder
+    accept_newhostkey: true
+  become: true
+  become_user: chatwoot
+  environment:
+    HOME: /var/lib/chatwoot/home
+
+- name: Release tmp folder
+  ansible.builtin.file:
+    path: "{{ chatwoot_release_tmp }}"
+    state: directory
+    owner: chatwoot
+    group: chatwoot
+    mode: "0750"
+
+- name: Writable folders live in /var/lib/chatwoot (the services see /opt read-only)
+  ansible.builtin.file:
+    src: "{{ item.src }}"
+    dest: "{{ chatwoot_release_dir }}/{{ item.dest }}"
+    state: link
+    owner: chatwoot
+    group: chatwoot
+  loop:
+    - {src: /var/lib/chatwoot/storage, dest: storage}
+    - {src: "{{ chatwoot_release_tmp }}", dest: tmp}
+
+- name: "Build the release: gems, packages, assets (once per version; 10–20 min)"
+  ansible.builtin.command:
+    cmd: "/usr/local/bin/chatwoot-release build {{ chatwoot_release_dir }}"
+    creates: "{{ chatwoot_release_dir }}/.stardrew-built"
+  become: true
+  become_user: chatwoot
+  async: 3600
+  poll: 20
+  vars:
+    ansible_async_dir: /var/lib/chatwoot/home/.ansible_async
+
+- name: "Prepare the database: schema and seeds the first time, migrations after (once per version)"
+  ansible.builtin.command:
+    cmd: "/usr/local/bin/chatwoot-release migrate {{ chatwoot_release_dir }}"
+    creates: "{{ chatwoot_release_dir }}/.stardrew-migrated"
+  become: true
+  become_user: chatwoot
+  async: 1800
+  poll: 10
+  vars:
+    ansible_async_dir: /var/lib/chatwoot/home/.ansible_async
+
+- name: Current release
+  ansible.builtin.file:
+    src: "{{ chatwoot_release_dir }}"
+    dest: /opt/chatwoot/current
+    state: link
+    owner: chatwoot
+    group: chatwoot
+  notify: Restart Chatwoot
+
+# ── TLS and nginx
+- name: Certificate
+  ansible.builtin.include_role:
+    name: tls
+  vars:
+    tls_domain: "{{ chatwoot_domain }}"
+    tls_nginx_conf: chatwoot.conf
+
+- name: Chatwoot nginx configuration
+  ansible.builtin.copy:
+    # the file is written for chat.stardrew.com; chatwoot_domain allows another one
+    content: "{{ lookup('ansible.builtin.file', chatwoot_deploy_dir ~ '/nginx/chatwoot.conf') | replace('chat.stardrew.com', chatwoot_domain) }}\n"
+    dest: /etc/nginx/conf.d/chatwoot.conf
+    mode: "0644"
+  notify: Reload nginx
+
+# ── services and timers
+- name: Install the systemd units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: /etc/systemd/system/
+    mode: "0644"
+  with_fileglob: "{{ chatwoot_deploy_dir }}/systemd/chatwoot-*"
+  register: chatwoot_units
+  notify: Restart Chatwoot
+
+- name: Reload systemd  # noqa: no-handler (units must be loaded before enabling them below)
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: chatwoot_units is changed
+
+- name: Web, worker and backup timer running
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: [chatwoot-web.service, chatwoot-worker.service, chatwoot-backup.timer]

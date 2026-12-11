@@ -1,0 +1,5 @@
+- name: Restart Chatwoot
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: restarted
+  loop: [chatwoot-web.service, chatwoot-worker.service]
