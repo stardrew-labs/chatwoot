@@ -1,42 +1,76 @@
 #!/bin/bash
-# Builds or migrates one Chatwoot release, as the chatwoot user (vps-setup runs it once per version):
-#   chatwoot-release build   /opt/chatwoot/releases/<ref>   gems, JS packages, assets   → .stardrew-built
-#   chatwoot-release migrate /opt/chatwoot/releases/<ref>   db:chatwoot_prepare         → .stardrew-migrated
-# Ruby, Node.js, PostgreSQL and Redis come from /etc/chatwoot/runtime.env (vps-setup app_base).
+# Builds or migrates one Chatwoot release.
+#   chatwoot-release build   <release>   gems; assets too unless the release holds the signed prebuilt
+#                                         artifact (.stardrew-prebuilt, unpacked by vps-setup)    → .stardrew-built
+#   chatwoot-release migrate <release>   db:chatwoot_prepare                                      → .stardrew-migrated
+#   chatwoot-release gems    <release>   gems only (vendor/bundle)
+#   chatwoot-release assets  <release>   JS packages + rails assets:precompile (needs gems; ~5 GB of RAM)
+#   chatwoot-release pack    <release> <out.tar.gz>   public/vite + public/assets, the prebuilt artifact
+#
+# On the server (vps-setup runs it as the chatwoot user, once per version) Ruby, Node.js, PostgreSQL and Redis come
+# from /etc/chatwoot/runtime.env. In CI (CHATWOOT_RELEASE_CI=1, .github/workflows/stardrew-release.yml) Ruby and
+# Node come from PATH and no server file is read.
 set -euo pipefail
-umask 022              # nginx (www-data) serves public/ of the release
+umask 022              # nginx serves public/ of the release
 
-MODE="${1:?usage: chatwoot-release build|migrate <release folder>}"
-DIR="${2:?usage: chatwoot-release build|migrate <release folder>}"
+USAGE="usage: chatwoot-release build|migrate|gems|assets <release folder> | pack <release folder> <out.tar.gz>"
+MODE="${1:?$USAGE}"
+DIR="${2:?$USAGE}"
 
-set -a
-# shellcheck source=/dev/null
-. /etc/chatwoot/runtime.env
-# shellcheck source=/dev/null
-. /etc/chatwoot/chatwoot.env
-set +a
-: "${APP_RUBY:?APP_RUBY missing from runtime.env}" "${APP_NODE:?APP_NODE missing from runtime.env}"
-
-export HOME=/var/lib/chatwoot/home
-export COREPACK_HOME="$HOME/corepack" COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-PATH="$HOME/bin:${APP_RUBY%/*}:${APP_NODE%/*}:/usr/local/bin:/usr/bin:/bin"
+if [ "${CHATWOOT_RELEASE_CI:-}" = 1 ]; then
+  # assets:precompile boots Rails in production: it needs a secret, never a database or Redis
+  export RAILS_ENV=production SECRET_KEY_BASE=precompile_placeholder
+  export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+  PATH="$HOME/bin:$PATH"
+else
+  set -a
+  # shellcheck source=/dev/null
+  . /etc/chatwoot/runtime.env
+  # shellcheck source=/dev/null
+  . /etc/chatwoot/chatwoot.env
+  set +a
+  : "${APP_RUBY:?APP_RUBY missing from runtime.env}" "${APP_NODE:?APP_NODE missing from runtime.env}"
+  export HOME=/var/lib/chatwoot/home
+  export COREPACK_HOME="$HOME/corepack" COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+  PATH="$HOME/bin:${APP_RUBY%/*}:${APP_NODE%/*}:/usr/local/bin:/usr/bin:/bin"
+fi
 export PATH
 cd "$DIR"
 
+gems() {
+  # gems into vendor/bundle of this release; the Ruby's own Bundler, not the lockfile's
+  bundle config set --local deployment true
+  bundle config set --local without 'development test'
+  bundle config set --local version system
+  bundle install --jobs "${CHATWOOT_BUNDLE_JOBS:-2}"
+}
+
+assets() {
+  # pnpm as pinned in package.json "packageManager", through the corepack of this Node (Node 24)
+  mkdir -p "$HOME/bin"
+  corepack enable --install-directory "$HOME/bin" pnpm
+  NODE_ENV=development pnpm install --frozen-lockfile     # vite and the build tools are devDependencies
+  NODE_OPTIONS=--max-old-space-size="${CHATWOOT_BUILD_HEAP_MB:-5120}" bundle exec rails assets:precompile
+  rm -rf node_modules/.cache
+}
+
 case "$MODE" in
   build)
-    # gems into vendor/bundle of this release; the Ruby's own Bundler, not the lockfile's
-    bundle config set --local deployment true
-    bundle config set --local without 'development test'
-    bundle config set --local version system
-    bundle install --jobs 2
-    # pnpm as pinned in package.json "packageManager", through the corepack of this Node
-    mkdir -p "$HOME/bin"
-    corepack enable --install-directory "$HOME/bin" pnpm
-    NODE_ENV=development pnpm install --frozen-lockfile     # vite and the build tools are devDependencies
-    NODE_OPTIONS=--max-old-space-size="${CHATWOOT_BUILD_HEAP_MB:-5120}" bundle exec rails assets:precompile
-    rm -rf node_modules/.cache
+    gems
+    if [ -e .stardrew-prebuilt ]; then
+      echo "chatwoot-release: assets from the signed prebuilt artifact ($(cat .stardrew-prebuilt)); no JS build here"
+    else
+      assets
+    fi
     touch .stardrew-built
+    ;;
+  gems)   gems ;;
+  assets) assets ;;
+  pack)
+    OUT="${3:?$USAGE}"
+    test -s public/vite/.vite/manifest.json || { echo "chatwoot-release: no vite manifest; run assets first" >&2; exit 1; }
+    tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@${SOURCE_DATE_EPOCH:-0}" \
+        -czf "$OUT" public/vite public/assets
     ;;
   migrate)
     test -e .stardrew-built || { echo "chatwoot-release: $DIR is not built" >&2; exit 1; }
@@ -44,6 +78,6 @@ case "$MODE" in
     touch .stardrew-migrated
     ;;
   *)
-    echo "chatwoot-release: unknown mode $MODE (build|migrate)" >&2; exit 2
+    echo "chatwoot-release: unknown mode $MODE" >&2; echo "$USAGE" >&2; exit 2
     ;;
 esac

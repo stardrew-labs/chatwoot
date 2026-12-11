@@ -145,7 +145,21 @@
     - {src: /var/lib/chatwoot/storage, dest: storage}
     - {src: "{{ chatwoot_release_tmp }}", dest: tmp}
 
-- name: "Build the release: gems, packages, assets (once per version; 10–20 min)"
+- name: Signed prebuilt web assets of a STARDREW release (built by the fork's GitHub Actions)
+  ansible.builtin.include_role:
+    name: app_base
+    tasks_from: prebuilt
+  vars:
+    app_base_name: chatwoot
+    app_base_prebuilt_url: "{{ chatwoot_prebuilt_url | trim }}"
+    app_base_prebuilt_dest: "{{ chatwoot_release_dir }}"
+    app_base_prebuilt_required: "{{ chatwoot_prebuilt_required }}"
+  when:
+    - chatwoot_prebuilt | bool
+    - chatwoot_repo is match('^https://github[.]com/')
+    - chatwoot_version is match('^v[0-9]+[.][0-9]+[.][0-9]+-stardrew[.][0-9]+$')
+
+- name: "Build the release: gems, and assets unless prebuilt (once per version)"
   ansible.builtin.command:
     # async needs temp files, which Ansible cannot hand to an unprivileged become_user without ACLs:
     # the task runs as root and runuser drops to chatwoot for the actual work

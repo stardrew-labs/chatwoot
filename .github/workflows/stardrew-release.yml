@@ -1,0 +1,73 @@
+name: STARDREW release (prebuilt assets)
+
+# A vX.Y.Z-stardrew.N tag (upstream release + our deploy/) publishes the compiled web assets as a signed artifact.
+# vps-setup (app_base, tasks_from: prebuilt) downloads it, verifies the signature with the stardrew-labs release key
+# and skips the JS build on the server, which needs ~5 GB of RAM. Same scheme as Trazer's publish.yml.
+#
+# Two jobs on purpose: `artifact` runs third-party code (gems, pnpm install scripts, the build) and never sees the
+# signing key; `sign` runs on a fresh runner, installs only `cryptography` from a hash-locked file and signs what
+# `artifact` built. Actions are pinned to full commit SHAs.
+on:
+  push:
+    tags: ["v*-stardrew.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  artifact:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Check the tag
+        run: echo "$GITHUB_REF_NAME" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+-stardrew\.[0-9]+$'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with: { persist-credentials: false }
+      - name: Build libraries for native gems
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends libpq-dev libvips-dev
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973   # v1.349.0
+        with: { ruby-version: .ruby-version, bundler-cache: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce   # v7.2.0
+        with: { node-version: "24" }
+      - name: Gems and assets (deploy/bin/chatwoot-release, the same script the server runs)
+        env:
+          CHATWOOT_RELEASE_CI: "1"
+          CHATWOOT_BUNDLE_JOBS: "4"
+          CHATWOOT_BUILD_HEAP_MB: "8192"
+        run: |
+          deploy/bin/chatwoot-release gems .
+          deploy/bin/chatwoot-release assets .
+      - name: Assemble the artifact
+        run: |
+          mkdir -p dist
+          A="chatwoot-assets-$GITHUB_REF_NAME.tar.gz"
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" CHATWOOT_RELEASE_CI=1 deploy/bin/chatwoot-release pack . "dist/$A"
+          (cd dist && sha256sum "$A" > "$A.sha256")
+          ls -l dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with: { name: release, path: dist/, if-no-files-found: error, retention-days: 1 }
+
+  sign:
+    needs: artifact
+    runs-on: ubuntu-26.04
+    environment: production          # require reviewers on this environment (Settings → Environments)
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with: { persist-credentials: false, sparse-checkout: deploy, sparse-checkout-cone-mode: true }
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131   # v7.0.0
+        with: { name: release, path: dist/ }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0   # v7.1.0
+        with: { python-version: "3.15" }
+      - name: Sign
+        env:
+          STARDREW_SIGNING_KEY: ${{ secrets.STARDREW_SIGNING_KEY }}
+        run: |
+          python3 -m venv /tmp/sign && /tmp/sign/bin/pip install --no-deps --require-hashes -r deploy/sign-requirements.lock
+          /tmp/sign/bin/python deploy/bin/stardrew-sign sign - "dist/chatwoot-assets-$GITHUB_REF_NAME.tar.gz"
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/chatwoot-assets-$GITHUB_REF_NAME.tar.gz* --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" --notes "Chatwoot ${GITHUB_REF_NAME%-stardrew.*} + STARDREW deploy/. Prebuilt web assets, signed (stardrew-labs release key)."

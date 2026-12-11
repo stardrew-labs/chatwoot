@@ -7,7 +7,14 @@ chatwoot_domain: chat.stardrew.com
 # /opt/chatwoot/current; the same version is never rebuilt. Upstream also works without a deploy key:
 #   chatwoot_repo: https://github.com/chatwoot/chatwoot.git
 chatwoot_repo: https://github.com/stardrew-labs/chatwoot.git
+# A STARDREW release tag (vX.Y.Z-stardrew.N, see STARDREW.md) has its web assets prebuilt and signed by the
+# fork's GitHub Actions (.github/workflows/stardrew-release.yml): the server then skips the ~5 GB JS build.
+# A plain upstream tag (v4.20.3) still works and builds everything on the server.
 chatwoot_version: v4.20.3
+chatwoot_prebuilt: true            # look for the signed artifact of chatwoot_version; false = always build here
+chatwoot_prebuilt_required: false  # true = stop if the artifact is missing instead of building on the server
+chatwoot_prebuilt_url: >-
+  {{ chatwoot_repo | regex_replace('[.]git$', '') }}/releases/download/{{ chatwoot_version }}/chatwoot-assets-{{ chatwoot_version }}.tar.gz
 # Scripts, systemd units and nginx config ship inside this collection (its root is deploy/)
 chatwoot_deploy_dir: "{{ role_path }}/../.."
 

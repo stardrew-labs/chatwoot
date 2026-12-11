@@ -24,3 +24,23 @@ Luego:
 ## Cambios al código de upstream
 
 Ninguno.
+
+## Publicar una versión STARDREW (interfaz precompilada y firmada)
+
+La interfaz web (vite) necesita ~5 GB de RAM para compilar, así que se compila en GitHub Actions y no en el VPS:
+
+1. Rama `stardrew` al día con la versión de upstream elegida (ver «Sincronizar»).
+2. `git tag v4.20.3-stardrew.1 && git push origin v4.20.3-stardrew.1` (`N` sube con cada cambio nuestro sobre la misma versión).
+3. `.github/workflows/stardrew-release.yml` compila con el mismo `deploy/bin/chatwoot-release` que usa el servidor,
+   firma (entorno `production`, secreto de organización `STARDREW_SIGNING_KEY`) y publica
+   `chatwoot-assets-<tag>.tar.gz` + `.sig` + `.sha256` en la release.
+4. En vps-inventory: `chatwoot_version: v4.20.3-stardrew.1` y `make apply`. El servidor instala solo las gems,
+   verifica la firma y usa la interfaz descargada. Sin release publicada compila todo allí (como antes).
+
+`deploy/bin/stardrew-sign` es copia de `vps-setup/roles/app_base/files/stardrew-sign` (deben ser iguales).
+
+### Workflows de upstream en el fork
+
+Los workflows de Chatwoot (Docker, specs, stale, lock, nightly…) no aplican aquí. Tras crear el fork se desactivan:
+`gh workflow list -R stardrew-labs/chatwoot` y `gh workflow disable <nombre> -R stardrew-labs/chatwoot` para todos
+menos «STARDREW release (prebuilt assets)». No se borran del repo para no generar conflictos al sincronizar.
