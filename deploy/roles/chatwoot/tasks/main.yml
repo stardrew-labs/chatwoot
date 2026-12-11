@@ -118,6 +118,21 @@
     group: chatwoot
     mode: "0750"
 
+- name: Placeholder folders the checkout ships (tmp/ with .keep files)
+  ansible.builtin.stat:
+    path: "{{ chatwoot_release_dir }}/{{ item }}"
+  loop: [storage, tmp]
+  register: chatwoot_placeholders
+
+- name: Remove the placeholders so they can become links (only real folders, never a link)
+  ansible.builtin.file:
+    path: "{{ item.stat.path }}"
+    state: absent
+  loop: "{{ chatwoot_placeholders.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.stat.exists and item.stat.isdir and not item.stat.islnk
+
 - name: Writable folders live in /var/lib/chatwoot (the services see /opt read-only)
   ansible.builtin.file:
     src: "{{ item.src }}"
