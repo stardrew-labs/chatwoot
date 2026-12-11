@@ -34,7 +34,7 @@ case "$MODE" in
     mkdir -p "$HOME/bin"
     corepack enable --install-directory "$HOME/bin" pnpm
     NODE_ENV=development pnpm install --frozen-lockfile     # vite and the build tools are devDependencies
-    NODE_OPTIONS=--max-old-space-size=3072 bundle exec rails assets:precompile
+    NODE_OPTIONS=--max-old-space-size="${CHATWOOT_BUILD_HEAP_MB:-5120}" bundle exec rails assets:precompile
     rm -rf node_modules/.cache
     touch .stardrew-built
     ;;
