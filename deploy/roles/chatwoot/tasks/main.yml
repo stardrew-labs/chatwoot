@@ -146,25 +146,23 @@
 
 - name: "Build the release: gems, packages, assets (once per version; 10–20 min)"
   ansible.builtin.command:
-    cmd: "/usr/local/bin/chatwoot-release build {{ chatwoot_release_dir }}"
+    # async needs temp files, which Ansible cannot hand to an unprivileged become_user without ACLs:
+    # the task runs as root and runuser drops to chatwoot for the actual work
+    cmd: "runuser -u chatwoot -- env HOME=/var/lib/chatwoot/home /usr/local/bin/chatwoot-release build {{ chatwoot_release_dir }}"
     creates: "{{ chatwoot_release_dir }}/.stardrew-built"
   become: true
-  become_user: chatwoot
   async: 3600
   poll: 20
-  vars:
-    ansible_async_dir: /var/lib/chatwoot/home/.ansible_async
 
 - name: "Prepare the database: schema and seeds the first time, migrations after (once per version)"
   ansible.builtin.command:
-    cmd: "/usr/local/bin/chatwoot-release migrate {{ chatwoot_release_dir }}"
+    # async needs temp files, which Ansible cannot hand to an unprivileged become_user without ACLs:
+    # the task runs as root and runuser drops to chatwoot for the actual work
+    cmd: "runuser -u chatwoot -- env HOME=/var/lib/chatwoot/home /usr/local/bin/chatwoot-release migrate {{ chatwoot_release_dir }}"
     creates: "{{ chatwoot_release_dir }}/.stardrew-migrated"
   become: true
-  become_user: chatwoot
   async: 1800
   poll: 10
-  vars:
-    ansible_async_dir: /var/lib/chatwoot/home/.ansible_async
 
 - name: Current release
   ansible.builtin.file:
