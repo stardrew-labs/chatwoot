@@ -19,7 +19,7 @@ Luego:
 1. Revisa si upstream cambió `.ruby-version` o `engines` de `package.json` y ajusta `chatwoot_runtime_defaults` en `deploy/roles/chatwoot/defaults/main.yml`.
 2. Revisa cambios en `.env.example`, `config/database.yml`, `Procfile` y `deployment/` por variables o procesos nuevos.
 3. Sube `chatwoot_version` (por defecto de la receta) al nuevo tag y la `version` de `deploy/galaxy.yml`.
-4. Publica (push de `stardrew` y un tag de la receta) y fíjala en `vps-inventory/apps.yml`; `make deps && make apply HOST=<host>` en vps-setup.
+4. Publica (push de `stardrew` y un tag de la receta) y fíjala en `vps-inventory/apps.yml`; `make apply HOST=<host>` en vps-setup.
 
 ## Cambios al código de upstream
 
